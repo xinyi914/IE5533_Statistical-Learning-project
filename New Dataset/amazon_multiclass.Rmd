@@ -1,0 +1,292 @@
+---
+title: "Amazon Example"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Source
+https://www.kaggle.com/datasets/asaniczka/amazon-uk-products-dataset-2023
+
+# Dataset
+
+```{r, message=FALSE}
+dataset <- read.csv("amazon_data.csv")
+
+# utilities
+library(caret)
+library(caTools)
+library(e1071)
+library(rpart)
+library(rpart.plot)
+set.seed(5533)
+
+# make the response a factor
+buy_indices <- which(dataset$boughtInLastMonth > 0)
+did_not_buy_indices <- which(dataset$boughtInLastMonth == 0)
+did_not_buy_indices <- sample(did_not_buy_indices, 200000)
+bought <- rep(0, dim(dataset)[1])
+bought[buy_indices] <- 1
+dataset$bought <- bought
+
+# make the dataset smaller
+smaller_dataset <- dataset[c(buy_indices, did_not_buy_indices),]
+split <- sample.split(smaller_dataset$bought, SplitRatio=0.5)
+smaller_dataset <- subset(smaller_dataset, split==TRUE)
+
+# make the new dataset with only the variables we're interested in
+new_dataset <- data.frame(as.factor(smaller_dataset$bought), 
+                          smaller_dataset$stars, smaller_dataset$price, 
+                          as.factor(smaller_dataset$isBestSeller))
+colnames(new_dataset) <- c("bought", "stars", "price", "bestSeller")
+
+# split further into training and test sets
+split <- sample.split(new_dataset$bought, SplitRatio=0.7)
+train <- subset(new_dataset, split==TRUE)
+test <- subset(new_dataset, split==FALSE)
+```
+
+
+# Tree Model
+
+```{r}
+# cross validation to get the best cp value
+num_folds <- trainControl(method="cv", number=10)
+cp_grid <- data.frame("cp" = seq(0.0005, 0.05, 0.001))
+cross <- train(bought ~ ., data=train, method="rpart", 
+               trControl=num_folds, tuneGrid=cp_grid)
+best_cp = cross$bestTune$cp
+
+# plot the accuracy versus cp value
+plot(cross$results$cp, cross$results$Accuracy, 
+     xlab="Parameter Values (cp)", ylab="Accuracy")
+
+# build a tree model
+model1 <- rpart(bought ~ ., data=train, method="class", cp=best_cp)
+prp(model1)
+
+# get the accuracy of the model
+predictions <- predict(model1, newdata=test, type="class")
+confusion <- table(test$bought, predictions)
+tree_acc <- sum(diag(confusion)) / sum(confusion)
+tree_acc
+```
+
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+
+# Logistic Regression
+
+```{r}
+# scale the numeric variables
+train <- transform(train, stars = scale(stars), price = scale(price))
+test <- transform(test, stars = scale(stars), price = scale(price))
+
+# fit a logistic model
+model2 <- glm(bought ~ ., data=train, family=binomial)
+summary(model2)
+
+# get the accuracy of the test data
+predictions <- predict(model2, newdata=test, type="response")
+confusion <- table(test$bought, predictions > 0.5)
+logistic_acc <- sum(diag(confusion)) / sum(confusion)
+logistic_acc
+```
+
+\
+\
+\
+\
+\
+\
+
+# Baseline Model
+
+```{r}
+table(smaller_dataset$bought)
+baseline_acc <- length(which(smaller_dataset$bought == 0)) / dim(smaller_dataset)[1]
+baseline_acc
+```
+
+\
+\
+\
+\
+\
+
+# Summary
+
+```{r echo=FALSE, results='asis'}
+library(knitr)
+table1 <- data.frame(c("Baseline", "Tree", "Logistic", "Forest"),
+                     c(round(baseline_acc, 4), round(tree_acc, 4), 
+                       round(logistic_acc, 4), "N/A"))
+colnames(table1) <- c("Model", "Out-of-Sample Accuracy")
+kable(table1)
+```
+
+# Models for analyzing the sold product
+```{r}
+dataset <- read.csv("amazon_data.csv")
+
+# make the new dataset with only the variables we're interested in
+new_dataset <- data.frame(dataset$stars, dataset$price, 
+                          as.factor(dataset$isBestSeller), dataset$categoryName,dataset$boughtInLastMonth)
+
+colnames(new_dataset) <- c("stars","price", "bestSeller","categoryName","boughtInLastMonth")
+
+# only keep the products which have sales
+idx_0=which(new_dataset$boughtInLastMonth > 0)
+new_dataset = new_dataset[idx_0,]
+
+new_dataset$boughtInLastMonth=as.factor(new_dataset$boughtInLastMonth)
+new_dataset$bestSeller  = as.factor(new_dataset$bestSeller)
+
+set.seed(5533)
+# split further into training and test sets
+split <- sample.split(new_dataset$boughtInLastMonth, SplitRatio=0.7)
+train <- subset(new_dataset, split==TRUE)
+test <- subset(new_dataset, split==FALSE)
+```
+
+
+
+# Linear Model
+
+```{r}
+out_of_sample = function(model) {
+  predictions = predict(model, newdata=test)
+  SSE = sum((test$boughtInLastMonth - predictions)^2)
+  
+  mean = mean(test$boughtInLastMonth)
+  SST = sum((test$boughtInLastMonth - mean)^2)
+  
+  Rsq = 1 - (SSE / SST)
+  return(Rsq)
+}
+```
+
+```{r}
+linear_model = lm(boughtInLastMonth~.,data=train)
+summary(linear_model)
+#R2_model1 = out_of_sample(linear_model)
+```
+
+In the category, we can see the category of grocery, Personal care, Professional medical supplies, water Coolers, Filters & Cartridges are more significant than other categories.
+
+Then we remove the category and do the analysis.
+
+```{r}
+train = train[,-4]
+test  = test[,-4]
+linear_model2 = lm(boughtInLastMonth~.,data=train)
+summary(linear_model2)
+R2_model2 = out_of_sample(linear_model2)
+plot(linear_model2)
+```
+
+# Regression Tree
+
+```{r}
+train$boughtInLastMonth = as.factor(train$boughtInLastMonth)
+test$boughtInLastMonth = as.factor(test$boughtInLastMonth)
+numFolds = trainControl(method="cv",number=10)
+cpGrid = data.frame("cp" = seq(0.0001,0.01,0.0001))
+
+cross = train(boughtInLastMonth~.,data=train,method="rpart",trControl=numFolds,tuneGrid=cpGrid)
+best_cp=cross$bestTune$cp
+plot(cross$results$cp,cross$results$Accuracy,xlab="Parameter Values (cp)",ylab="Accuracy")
+
+kfold_tree = rpart("boughtInLastMonth~.",data=train,method="class",cp=0.0001)
+prp(kfold_tree,varlen=0)
+predict_class_test = predict(kfold_tree,newdata=test,type="class")
+confusion=table(test$boughtInLastMonth,predict_class_test)
+confusion
+kfold_tree_accuracy = sum(diag(confusion)) / sum(confusion)
+```
+
+
+# XGbooost
+
+```{r}
+#library(mltools)
+#library(data.table)
+train_try = train
+train_try$boughtInLastMonth = as.integer(train_try$boughtInLastMonth)
+test_try = test
+test_try$boughtInLastMonth = as.integer(test_try$boughtInLastMonth)
+library(caret)
+dmy = dummyVars("~.",data=train)
+train_d = data.frame(predict(dmy,newdata=train))
+train_d
+dmy = dummyVars("~.",data=test)
+test_d = data.frame(predict(dmy,newdata=test))
+
+
+X_train = train_d[,1:4]
+y_train = train_try[,4]-1
+X_test = test_d[,1:4]
+y_test = test_try[,4]-1
+
+dmy = dummyVars("~.",data=y_train)
+y_train_d = data.frame(predict(dmy,newdata=y_train))
+library(xgboost)
+xgb_train = xgb.DMatrix(data=as.matrix(X_train),label=y_train)
+xgb_test = xgb.DMatrix(data=as.matrix(X_test),label=y_test)
+xgb_params <- list(
+  booster = "gbtree",
+  eta = 0.01,
+  max_depth = 8,
+  gamma = 4,
+  subsample = 0.75,
+  colsample_bytree = 1,
+  objective = "multi:softprob",
+  eval_metric = "mlogloss",
+  num_class = length(levels(new_dataset$boughtInLastMonth))
+)
+xgb_model <- xgb.train(
+  params = xgb_params,
+  data = xgb_train,
+  nrounds = 5000,
+  verbose = 1
+)
+xgb_model
+
+xgb_preds <- predict(xgb_model, as.matrix(X_test), reshape = TRUE)
+xgb_preds <- as.data.frame(xgb_preds)
+colnames(xgb_preds) <- levels(new_dataset$boughtInLastMonth)
+xgb_preds$PredictedClass <- apply(xgb_preds, 1, function(y) colnames(xgb_preds)[which.max(y)])
+xgb_preds$ActualClass <- y_test$boughtInLastMonth
+xgb_preds
+
+accuracy <- sum(xgb_preds$PredictedClass == xgb_preds$ActualClass) / nrow(xgb_preds)
+accuracy
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

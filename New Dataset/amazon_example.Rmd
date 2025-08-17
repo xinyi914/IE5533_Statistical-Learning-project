@@ -1,0 +1,191 @@
+---
+title: "Amazon Example - Predicting Sales vs No Sales"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Source
+https://www.kaggle.com/datasets/asaniczka/amazon-uk-products-dataset-2023
+
+# Dataset
+
+```{r, message=FALSE}
+dataset <- read.csv("amazon_data.csv")
+
+# utilities
+library(caret)
+library(caTools)
+library(e1071)
+library(rpart)
+library(rpart.plot)
+set.seed(5533)
+
+# make the response a factor
+buy_indices <- which(dataset$boughtInLastMonth > 0)
+did_not_buy_indices <- which(dataset$boughtInLastMonth == 0)
+did_not_buy_indices <- sample(did_not_buy_indices, 200000)
+bought <- rep(0, dim(dataset)[1])
+bought[buy_indices] <- 1
+dataset$bought <- bought
+
+# make the dataset smaller
+smaller_dataset <- dataset[c(buy_indices, did_not_buy_indices),]
+split <- sample.split(smaller_dataset$bought, SplitRatio=0.5)
+smaller_dataset <- subset(smaller_dataset, split==TRUE)
+
+# make the new dataset with only the variables we're interested in
+new_dataset <- data.frame(as.factor(smaller_dataset$bought), 
+                          smaller_dataset$stars, smaller_dataset$price, 
+                          as.factor(smaller_dataset$isBestSeller))
+colnames(new_dataset) <- c("bought", "stars", "price", "bestSeller")
+
+# split further into training and test sets
+split <- sample.split(new_dataset$bought, SplitRatio=0.7)
+train <- subset(new_dataset, split==TRUE)
+test <- subset(new_dataset, split==FALSE)
+```
+
+
+# Tree Model
+
+```{r}
+# cross validation to get the best cp value
+num_folds <- trainControl(method="cv", number=10)
+cp_grid <- data.frame("cp" = seq(0.0005, 0.05, 0.001))
+cross <- train(bought ~ ., data=train, method="rpart", 
+               trControl=num_folds, tuneGrid=cp_grid)
+best_cp = cross$bestTune$cp
+
+# plot the accuracy versus cp value
+plot(cross$results$cp, cross$results$Accuracy, 
+     xlab="Parameter Values (cp)", ylab="Accuracy")
+
+# build a tree model
+model1 <- rpart(bought ~ ., data=train, method="class", cp=best_cp)
+prp(model1, varlen=0, faclen=0)
+
+# get the accuracy of the model
+predictions <- predict(model1, newdata=test, type="class")
+confusion <- table(test$bought, predictions)
+tree_acc <- sum(diag(confusion)) / sum(confusion)
+tree_acc
+```
+
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+
+# Tree Model - Five Star Explanation
+
+At first glance, it seems kind of weird that our tree model predicts that a product will not sell if it has five stars. However, we can see from the table below that products with five stars generally don't have many reviews. This makes sense because that means everyone who reviewed agreed that the product deserved five stars, which usually only happens when the product has a small number of reviews. Since the number of units bought has a positive correlation with the number of reviews, it is unlikely that products with five stars sold many, if any, units.
+
+```{r}
+# get the average number of reviews for each star rating
+zero_star <- mean(dataset[which(dataset$stars < 1),]$reviews)
+one_star <- mean(dataset[which(dataset$stars >= 1 & dataset$stars < 2),]$reviews)
+two_star <- mean(dataset[which(dataset$stars >= 2 & dataset$stars < 3),]$reviews)
+three_star <- mean(dataset[which(dataset$stars >= 3 & dataset$stars < 4),]$reviews)
+four_star <- mean(dataset[which(dataset$stars >= 4 & dataset$stars < 5),]$reviews)
+five_star <- mean(dataset[which(dataset$stars == 5),]$reviews)
+
+# check if the correlation between the variables boughtInLastMonth and reviews is positive
+cor(dataset$reviews, dataset$boughtInLastMonth) > 0
+```
+
+
+```{r echo=FALSE, results='asis'}
+library(knitr)
+table1 <- data.frame(c("0 - 1", "1 - 2", "2 - 3", "3 - 4", "4 - 5", "5"),
+                     c(round(zero_star, 2), round(one_star, 2), 
+                       round(two_star, 2), round(three_star, 2),
+                       round(four_star, 2), round(five_star, 2)))
+colnames(table1) <- c("Stars", "Average Number of Reviews")
+kable(table1)
+```
+
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+
+# Logistic Regression
+
+```{r}
+# scale the numeric variables
+train <- transform(train, stars = scale(stars), price = scale(price))
+test <- transform(test, stars = scale(stars), price = scale(price))
+
+# fit a logistic model
+model2 <- glm(bought ~ ., data=train, family=binomial)
+summary(model2)
+
+# get the accuracy of the test data
+predictions <- predict(model2, newdata=test, type="response")
+confusion <- table(test$bought, predictions > 0.5)
+logistic_acc <- sum(diag(confusion)) / sum(confusion)
+logistic_acc
+```
+
+\
+\
+\
+\
+\
+\
+
+# Baseline Model
+
+```{r}
+table(smaller_dataset$bought)
+baseline_acc <- length(which(smaller_dataset$bought == 0)) / dim(smaller_dataset)[1]
+baseline_acc
+```
+
+\
+\
+\
+\
+\
+
+# Summary
+
+Despite the unique case where the number of stars is 5 like we saw earlier, both the tree model and logistic model generally agree that the higher the price of a product, the less likely that product sold within the last month. For the tree model, the number of stars and price of the product are more important than if the product is labeled a best seller. However, the logistic model finds that all of the three variables are significant, including the isBestSeller factor. Unlike the tree model, the logistic model finds isBestSeller to have more of an impact on the response than the number of stars. We see that the coefficients for isBestSeller and stars are relatively similar so there is not too big of a difference on the effect of the response.
+
+```{r echo=FALSE, results='asis'}
+table2 <- data.frame(c("Baseline", "Tree", "Logistic"),
+                     c(round(baseline_acc, 4), round(tree_acc, 4), 
+                       round(logistic_acc, 4)))
+colnames(table2) <- c("Model", "Out-of-Sample Accuracy")
+kable(table2)
+```
+

@@ -1,0 +1,516 @@
+---
+title: "Final Project"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Dataset
+
+```{r}
+dataset <- read.csv("summer-products-with-rating-and-performance_2020-08.csv")
+```
+
+# Response Variable
+* **units_sold**: the number of units sold (integer)
+
+# Independent Variables
+* **price**: the price of the product (float)
+* **retail_price**: the original retail price of the product (float)
+* **uses_ad_boosts**: a flag indicating if the product has been boosted using ads (boolean)
+* **rating**: the rating of the product (float)
+* **rating_count**: the total number of ratings for the product (integer)
+* **shipping_option_price**: the price of the shipping option (float)
+* **shipping_is_express**: a flag indicating if the shipping option is express (boolean)
+* **merchant_rating**: the merchant rating of the product (float)
+* **product_variation_inventory**: the inventory of the product variation (integer)
+* **countries_shipped_to**: the countries the product is shipped to (integer)
+* **inventory_total**: the total inventory of the product (integer)
+* **merchant_rating_count**: the total number of ratings for the merchant (integer)
+
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+
+# Variables Not Used
+* We removed all the variables that are used as an ID or contain an ID
+  * index
+  * merchant_id
+  * product_id
+  * product_url
+
+* We removed all the string variables that cannot be easily interpreted as factors. For instance, there are 1203 unique entries for the title_orig so that would be difficult to include in the models we've learned in class
+  * title
+  * title_orig
+  * merchant_name
+  * merchant_title
+  * merchant_info_subtitle
+  * tags
+  * product_picture
+
+* We removed all variables that only have one unique entry. These variables would be meaningless in a model
+  * currency_buyer
+  * theme
+  * crawl_month
+  
+* We removed all variables that are missing entries
+  * urgency_text
+  * origin_country
+  * merchant_profile_picture
+  * has_urgency_banner
+
+* We removed all variables that do not have consist wording or language
+  * shipping_option_name
+  * product_color
+  * product_variation_size_id
+
+* We removed all variables that were irrelevant. For instance, rating and rating_count give very similar information to the rating_five_count, rating_four_count, etc variables that it only made sense to keep one of the two sets
+  * rating_five_count
+  * rating_four_count
+  * rating_three_count
+  * rating_two_count
+  * rating_one_count
+  * merchant_has_profile_picture
+
+* We removed variables that didn't have enough data to proper analyze. For instance, the dataset only had 20 products with badge_fast_shipping 
+  * badge_fast_shipping
+  * badge_product_quality
+  * badge_local_product
+  * badges_count
+
+\
+\
+
+The following code creates the dataset with only the variables that we are interested in. It also transforms boolean variables into factors.
+
+```{r}
+# get only the variables we're interested in
+new_dataset <- data.frame(dataset$price, dataset$retail_price, dataset$uses_ad_boosts,
+                          dataset$rating, dataset$rating_count,
+                          dataset$shipping_option_price, dataset$shipping_is_express, 
+                          dataset$merchant_rating, dataset$product_variation_inventory, 
+                          dataset$countries_shipped_to, dataset$inventory_total, 
+                          dataset$merchant_rating_count, dataset$units_sold)
+colnames(new_dataset) = c("price", "retail_price", "uses_ad_boosts", "rating", 
+                          "rating_count", "shipping_option_price", 
+                          "shipping_is_express", "merchant_rating", 
+                          "product_variation_inventory", "countries_shipped_to", 
+                          "inventory_total", "merchant_rating_count", "units_sold")
+
+
+# scale all the numeric variables
+new_dataset[,-c(3, 7, 13)] <- scale(new_dataset[,-c(3, 7, 13)])
+
+# change necessary variables to factors 
+new_dataset <- transform(new_dataset, uses_ad_boosts = as.factor(uses_ad_boosts),
+                         shipping_is_express = as.factor(shipping_is_express))
+
+```
+
+\
+
+The following code splits the data where 70% of the data is allocated to the training dataset and 30% of the data is allocated to the test dataset.
+
+```{r}
+library(caTools)
+set.seed(5533)
+split <- sample.split(new_dataset$units_sold, SplitRatio=0.7)
+training <- subset(new_dataset, split==TRUE)
+test <- subset(new_dataset, split==FALSE)
+```
+
+\
+
+The following code writes a function to return the out-of-sample R-squared value for the input model
+
+```{r}
+out_of_sample = function(model) {
+  predictions = predict(model, newdata=test)
+  SSE = sum((test$units_sold - predictions)^2)
+  
+  mean = mean(test$units_sold)
+  SST = sum((test$units_sold - mean)^2)
+  
+  Rsq = 1 - (SSE / SST)
+  return(Rsq)
+}
+```
+
+# Linear Model 1
+
+We will first try out the linear model with all the variables 
+
+```{r}
+model1 <- lm(units_sold ~ ., data=training)
+summary(model1)
+```
+
+The following code gets the adjusted $R^{2}$ from the training data and the out-of-sample $R^{2}$ for the test data.
+
+```{r}
+(R1_test <- out_of_sample(model1))
+(R1_train <- summary(model1)$adj.r)
+```
+
+
+# Linear Model 2
+
+We see that shipping_option_price has a large p-value of $`r formatC(summary(model1)$coefficients["shipping_option_price",4], format = "f", digits = 2)`$ and it is highly correlated with price. Because of this, we will remove shipping_option_price.
+
+```{r}
+cor(new_dataset$shipping_option_price, new_dataset$price)
+model2 <- lm(units_sold ~ . - shipping_option_price, data=training)
+summary(model2)
+```
+
+The following code gets the adjusted $R^{2}$ from the training data and the out-of-sample $R^{2}$ for the test data.
+
+```{r}
+(R2_test <- out_of_sample(model2))
+(R2_train <- summary(model2)$adj.r)
+```
+
+We see that the both the adjusted $R^{2}$ value and out-of-sample $R^{2}$ increase slightly and all the variables we found that were statistically significant in the first model are still significant in the second model.
+
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+
+# Linear Model 3
+
+We see that rating has a very large p-value of $`r formatC(summary(model2)$coefficients["rating",4], format = "f", digits = 2)`$. We will try removing it to see if that improves our model.
+
+```{r}
+model3 <- lm(units_sold ~ . - shipping_option_price - rating, data=training)
+summary(model3)
+```
+
+The following code gets the adjusted $R^{2}$ from the training data and the out-of-sample $R^{2}$ for the test data.
+
+```{r}
+(R3_test <- out_of_sample(model3))
+(R3_train <- summary(model3)$adj.r)
+```
+
+We see that the both the adjusted $R^{2}$ value and out-of-sample $R^{2}$ increase slightly and all the variables we found that were statistically significant in the first model are still significant in the second model.
+
+\
+
+# Linear Model 4
+
+We see that merchant_rating has a very large p-value of $`r formatC(summary(model3)$coefficients["merchant_rating",4], format = "f", digits = 2)`$. We will try removing it to see if that improves our model.
+
+```{r}
+model4 <- lm(units_sold ~ . - shipping_option_price - rating - merchant_rating, data=training)
+summary(model4)
+```
+
+The following code gets the adjusted $R^{2}$ from the training data and the out-of-sample $R^{2}$ for the test data.
+
+```{r}
+(R4_test <- out_of_sample(model4))
+(R4_train <- summary(model4)$adj.r)
+```
+
+We see that the both the adjusted $R^{2}$ value and out-of-sample $R^{2}$ increase slightly and all the variables we found that were statistically significant in the first model are still significant in the second model.
+
+
+# Linear Model 5
+
+We see from the following residual plot that there seem to be some significant outliers.
+
+```{r}
+plot(model4, which=5)
+```
+
+\
+\
+\
+
+We will try removing these outliers to see if our model improves at all
+
+```{r}
+new_dataset <- new_dataset[-c(252, 1297, 1467)]
+split <- sample.split(new_dataset$units_sold, SplitRatio=0.7)
+training <- subset(new_dataset, split==TRUE)
+test <- subset(new_dataset, split==FALSE)
+```
+
+\
+\
+\
+\
+\
+\
+\
+
+The following is the same as model4 but with the outliers removed
+
+```{r}
+model5 <- lm(units_sold ~ . - shipping_option_price - rating - merchant_rating, data=training)
+summary(model5)
+```
+
+The following code gets the adjusted $R^{2}$ from the training data and the out-of-sample $R^{2}$ for the test data.
+
+```{r}
+(R5_test <- out_of_sample(model5))
+(R5_train <- summary(model5)$adj.r)
+```
+
+Although the adjusted $R^{2}$ decreased a bit from the previous model, we can see that the out-of-sample $R^{2}$ value increased quite a bit. Perhaps, we were overfitting in the previous models. Thus, we will continue to use this dataset with the three outliers removed.
+
+
+# Linear Model 6
+
+We see that inventory_total has a very large p-value of $`r formatC(summary(model5)$coefficients["inventory_total",4], format = "f", digits = 2)`$. We will try removing it to see if that improves our model.
+
+```{r}
+model6 <- lm(units_sold ~ . - shipping_option_price - rating - 
+               merchant_rating - inventory_total, data=training)
+summary(model6)
+```
+
+The following code gets the adjusted $R^{2}$ from the training data and the out-of-sample $R^{2}$ for the test data.
+
+```{r}
+(R6_test <- out_of_sample(model6))
+(R6_train <- summary(model6)$adj.r)
+```
+
+We see that the out-of-sample $R^{2}$ value decreases slightly but the change is very small and it makes the model simpler. Additionally, we see that all the variables that were statistically significant before are still statistically significant now.
+
+
+# Linear Model 7
+
+We see that shipping_is_express has a large p-value of $`r formatC(summary(model6)$coefficients["shipping_is_express1",4], format = "f", digits = 2)`$. We will try removing it to see if that improves our model.
+
+```{r}
+model7 <- lm(units_sold ~ . - shipping_option_price - rating - 
+               merchant_rating - inventory_total - shipping_is_express, data=training)
+summary(model7)
+```
+
+The following code gets the adjusted $R^{2}$ from the training data and the out-of-sample $R^{2}$ for the test data.
+
+```{r}
+(R7_test <- out_of_sample(model7))
+(R7_train <- summary(model7)$adj.r)
+```
+
+We see that the out-of-sample $R^{2}$ value decreases slightly but the change is very small and it makes the model simpler. Additionally, we see that all the variables that were statistically significant before are still statistically significant now.
+
+
+# Linear Model 8
+
+We see that price has a relatively large p-value of $`r formatC(summary(model7)$coefficients["price",4], format = "f", digits = 2)`$. We will try removing it to see if that improves our model.
+
+```{r}
+model8 <- lm(units_sold ~ . - shipping_option_price - rating - 
+               merchant_rating - inventory_total - shipping_is_express - 
+               price, data=training)
+summary(model8)
+```
+
+The following code gets the adjusted $R^{2}$ from the training data and the out-of-sample $R^{2}$ for the test data.
+
+```{r}
+(R8_test <- out_of_sample(model8))
+(R8_train <- summary(model8)$adj.r)
+```
+
+We see that the out-of-sample $R^{2}$ value decreases slightly but the change is very small and it makes the model simpler. Additionally, we see that all the variables that were statistically significant before are still statistically significant now.
+
+
+# Linear Model 9
+
+We see that countries_shipped_to has a relatively large p-value of $`r formatC(summary(model8)$coefficients["countries_shipped_to",4], format = "f", digits = 2)`$. We will try removing it to see if that improves our model.
+
+```{r}
+model9 <- lm(units_sold ~ . - shipping_option_price - rating - 
+               merchant_rating - inventory_total - shipping_is_express - 
+               price - countries_shipped_to, data=training)
+summary(model9)
+```
+
+The following code gets the adjusted $R^{2}$ from the training data and the out-of-sample $R^{2}$ for the test data.
+
+```{r}
+(R9_test <- out_of_sample(model9))
+(R9_train <- summary(model9)$adj.r)
+```
+
+We see that the out-of-sample $R^{2}$ value decreases slightly but the change is very small and it makes the model simpler. Additionally, we see that all the variables that were statistically significant before are still statistically significant now.
+
+
+# Linear Model 10
+
+We will try seeing if we can remove the last variable that is not statistically significant, product_variation_inventory.
+
+```{r}
+model10 <- lm(units_sold ~ . -retail_price- shipping_option_price - rating - 
+               merchant_rating - inventory_total - shipping_is_express - 
+               price - countries_shipped_to - product_variation_inventory, data=training)
+summary(model10)
+```
+
+The following code gets the adjusted $R^{2}$ from the training data and the out-of-sample $R^{2}$ for the test data.
+
+```{r}
+(R10_test <- out_of_sample(model10))
+(R10_train <- summary(model10)$adj.r)
+```
+
+Like before, we see that the out-of-sample $R^{2}$ value decreases slightly but the change is very small and it makes the model simpler. Additionally, now all the independent variables are statistically significant.
+
+# Tree model
+```{r}
+# get only the variables we're interested in
+new_dataset <- data.frame(dataset$price, dataset$retail_price, dataset$uses_ad_boosts,
+                          dataset$rating, dataset$rating_count,
+                          dataset$shipping_option_price, dataset$shipping_is_express, 
+                          dataset$merchant_rating, dataset$product_variation_inventory, 
+                          dataset$countries_shipped_to, dataset$inventory_total, 
+                          dataset$merchant_rating_count, dataset$units_sold)
+colnames(new_dataset) = c("price", "retail_price", "uses_ad_boosts", "rating", 
+                          "rating_count", "shipping_option_price", 
+                          "shipping_is_express", "merchant_rating", 
+                          "product_variation_inventory", "countries_shipped_to", 
+                          "inventory_total", "merchant_rating_count", "units_sold")
+new_dataset$diff_price = new_dataset$price-new_dataset$retail_price
+
+# change necessary variables to factors 
+new_dataset <- transform(new_dataset, uses_ad_boosts = as.factor(uses_ad_boosts),
+                         shipping_is_express = as.factor(shipping_is_express))
+```
+
+
+```{r}
+# Create the bucket
+a = ifelse(new_dataset$units_sold<=10,1,
+           ifelse(new_dataset$units_sold<=100,2,
+              ifelse(new_dataset$units_sold<=1000,3,
+                     ifelse(new_dataset$units_sold<=5000,4,
+                            ifelse(new_dataset$units_sold<=10000,5,
+                                   ifelse(new_dataset$units_sold<=20000,6,
+                                          ifelse(new_dataset$units_sold<=50000,7,8)))))))
+new_dataset$bucket = a
+new_dataset$bucket = as.factor(new_dataset$bucket)
+
+# using trees
+#baseline model
+sold_bucket_prop = table(new_dataset$bucket)/nrow(new_dataset)
+baseline_accuracy = max(sold_bucket_prop)
+
+#tree
+library(caTools)
+set.seed(5533)
+spl=sample.split(new_dataset$bucket)
+train =  subset(new_dataset,spl==TRUE)
+test = subset(new_dataset,spl==FALSE)
+library(rpart)
+library(rpart.plot)
+
+#sale_tree = rpart(bucket~.-units_sold,data=train,method="class",cp=0.5)
+#cv
+library(e1071)
+library(caret)
+numFolds = trainControl(method="cv",number=10)
+cpGrid = data.frame("cp" = seq(0.0001,0.01,0.0001))
+
+cross = train(bucket~.-units_sold-rating_count,data=train,method="rpart",trControl=numFolds,tuneGrid=cpGrid)
+best_cp=cross$bestTune$cp
+plot(cross$results$cp,cross$results$Accuracy,xlab="Parameter Values (cp)",ylab="Accuracy")
+
+kfold_tree = rpart("bucket~.-units_sold-rating_count",data=train,method="class",cp=best_cp)
+predict_class_test = predict(kfold_tree,newdata=test,type="class")
+confusion=table(test$bucket,predict_class_test)
+confusion
+kfold_tree_accuracy = sum(diag(confusion)) / sum(confusion)
+```
+
+```{r,message=FALSE}
+library(randomForest)
+# make a forest of 200 trees
+forest = train(bucket ~ .-units_sold-rating_count, data=train, nodesize=25,
+ntree=200)
+# predict on the test data and report the accuracy
+predict_forest = predict(forest, newdata=test)
+confusion = table(test$bucket, predict_forest)
+confusion
+kfold_tree_accuracy = sum(diag(confusion)) / sum(confusion)
+```
+```{r,message=FALSE}
+# print the tree
+k_tree = prp(kfold_tree,varlen=0,faclen=0)
+View(k_tree)
+```
+# Summary
+
+Our final linear model contains the variables retail_price, uses_ad_boosts, rating_count, badges_count, badge_local_product, badge_product_quality, and merchant_rating_count as the independent variables, all of which are statistically significant at the 10% significance level. The response variable is units_sold.
+
+The following table shows the models we tested to get this final model along with their adjusted $R^{2}$ value from the training data and the out-of-sample $R^{2}$ value from the test data.
+
+```{r echo=FALSE, results='asis'}
+library(knitr)
+table1 <- data.frame(c("1", "2", "3", "4", "5", "6", "7", "8", "9", "10"),
+                     c(R1_train, R2_train, R3_train, R4_train, R5_train, R6_train, R7_train, R8_train, R9_train, R10_train),
+                     c(R1_test, R2_test, R3_test, R4_test, R5_test, R6_test, R7_test, R8_test, R9_test, R10_test))
+colnames(table1) <- c("Model", "Adjusted R Squared", "Out-of-Sample R Squared")
+kable(table1)
+```

@@ -1,0 +1,140 @@
+---
+title: "amazon_approach3"
+output: pdf_document
+date: "2023-12-08"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## R Markdown
+
+
+```{r cars}
+library(caret)
+library(caTools)
+library(e1071)
+
+dataset <- read.csv("amazon_data.csv")
+
+
+# make the new dataset with only the variables we're interested in
+new_dataset <- data.frame(dataset$stars, dataset$price, 
+                          as.factor(dataset$isBestSeller), dataset$categoryName,dataset$boughtInLastMonth)
+
+colnames(new_dataset) <- c("stars","price", "bestSeller","categoryName","boughtInLastMonth")
+
+# only keep the products which have sales
+idx_0=which(new_dataset$boughtInLastMonth > 0)
+new_dataset = new_dataset[idx_0,]
+
+# pick the categories which have the number of products larger than or equal to 10
+t = table(new_dataset$categoryName)
+t_first100 = t[order(t,decreasing=TRUE)][1:100]
+cate_freq = as.data.frame(t_first100)
+colnames(cate_freq) = c("categoryName","freq")
+
+category_name = as.character(cate_freq$categoryName)
+sdt = new_dataset[which(new_dataset$categoryName == category_name[1]),]
+for(i in 2:100){
+  sdt = rbind(sdt,new_dataset[which(new_dataset$categoryName == category_name[i]),])
+}
+
+new_dataset = sdt
+
+new_dataset$boughtInLastMonth=as.factor(new_dataset$boughtInLastMonth)
+new_dataset$bestSeller  = as.factor(new_dataset$bestSeller)
+new_dataset$categoryName = as.factor(new_dataset$categoryName)
+set.seed(5533)
+# split further into training and test sets
+split <- sample.split(new_dataset$boughtInLastMonth, SplitRatio=0.7)
+train <- subset(new_dataset, split==TRUE)
+test <- subset(new_dataset, split==FALSE)
+
+```
+
+# Multinomial model
+
+```{r}
+library(nnet)
+multi_model = multinom(boughtInLastMonth~.,data=train, MaxNWts=2496)
+summary(multi_model)
+
+preds = predict(multi_model,newdata=test)
+confusion_matrix = table(preds,test$boughtInLastMonth)
+
+confusion_matrix
+accuracy_logistic <- sum(diag(confusion_matrix))/sum(confusion_matrix)
+accuracy_logistic
+
+```
+
+# BaseLine model
+
+```{r}
+# assign
+t = table(test$boughtInLastMonth)
+acc_baseline = max(t)/sum(t)
+```
+
+# Tree Model
+
+```{r}
+library(mltools)
+library(data.table)
+train_try = train
+train_try$boughtInLastMonth = as.integer(train_try$boughtInLastMonth)
+test_try = test
+test_try$boughtInLastMonth = as.integer(test_try$boughtInLastMonth)
+library(caret)
+dmy = dummyVars("~.",data=train)
+train_d = data.frame(predict(dmy,newdata=train))
+train_d
+dmy = dummyVars("~.",data=test)
+test_d = data.frame(predict(dmy,newdata=test))
+
+
+X_train = train_d[,1:104]
+y_train = train_try[,5]-1
+X_test = test_d[,1:104]
+y_test = test_try[,5]-1
+
+library(xgboost)
+xgb_train = xgb.DMatrix(data=as.matrix(X_train),label=y_train)
+xgb_test = xgb.DMatrix(data=as.matrix(X_test),label=y_test)
+xgb_params <- list(
+  booster = "gbtree",
+  eta = 0.05,
+  max_depth = 5,
+  gamma = 2,
+  subsample = 0.5,
+  colsample_bytree = 1,
+  objective = "multi:softmax",
+  eval_metric = "mlogloss",
+  max_delta_step = 2,
+  num_class = length(levels(new_dataset$boughtInLastMonth))
+)
+
+
+xgb_model <- xgb.train(
+  params = xgb_params,
+  data = xgb_train,
+  nrounds = 1000,
+  nthreads=2,
+  early_stopping_rounds=10,
+  watchlist = list(val1=xgb_train,val2=xgb_test),
+  verbose = 1
+)
+xgb_model
+
+saveRDS(xgb_model,file = "xgmodel_with_categories.rda")
+
+xgb_model = readRDS("xgmodel_with_categories.rda")
+xgb_preds <- predict(xgb_model, as.matrix(X_test), reshape = TRUE)
+
+confusion_matrix = table(xgb_preds,y_test)
+confusion_matrix
+accuracy <- sum(diag(confusion_matrix))/sum(confusion_matrix)
+accuracy
+```

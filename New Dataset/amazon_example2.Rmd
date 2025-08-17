@@ -1,0 +1,209 @@
+---
+title: "Amazon Example - Predicting High vs Low Sales"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Source
+https://www.kaggle.com/datasets/asaniczka/amazon-uk-products-dataset-2023
+
+# Dataset
+
+```{r, message=FALSE}
+dataset <- read.csv("amazon_data.csv")
+
+# utilities
+library(caret)
+library(caTools)
+library(e1071)
+library(rpart)
+library(rpart.plot)
+set.seed(5533)
+
+# make the response into a factor of low and high
+low <- sample(which(dataset$boughtInLastMonth > 0 & dataset$boughtInLastMonth < 1000), 1000)
+high <- sample(which(dataset$boughtInLastMonth >= 1000), 1000)
+bought <- rep(2, dim(dataset)[1])
+bought[low] = 0
+bought[high] = 1
+dataset$bought <- bought
+
+# make the new dataset with only the variables we're interested in
+indices <- which(dataset$bought < 2)
+dataset <- dataset[indices,]
+new_dataset <- data.frame(as.factor(dataset$bought), dataset$stars, 
+                          dataset$price,as.factor(dataset$isBestSeller))
+colnames(new_dataset) <- c("bought", "stars", "price", "isBestSeller")
+
+# split further into training and test sets
+split <- sample.split(new_dataset$bought, SplitRatio=0.7)
+train <- subset(new_dataset, split==TRUE)
+test <- subset(new_dataset, split==FALSE)
+```
+
+\
+\
+
+# Tree Model
+
+```{r}
+# cross validation to get the best cp value
+num_folds <- trainControl(method="cv", number=10)
+cp_grid <- data.frame("cp" = seq(0.0001, 0.05, 0.001))
+cross <- train(bought ~ ., data=train, method="rpart", 
+               trControl=num_folds, tuneGrid=cp_grid)
+best_cp = cross$bestTune$cp
+
+# plot the accuracy versus cp value
+plot(cross$results$cp, cross$results$Accuracy, 
+     xlab="Parameter Values (cp)", ylab="Accuracy")
+
+# build a tree model
+model1 <- rpart(bought ~ ., data=train, method="class", cp=best_cp)
+prp(model1, varlen=0, faclen=0)
+
+# get the accuracy of the model
+predictions <- predict(model1, newdata=test, type="class")
+confusion <- table(test$bought, predictions)
+tree_acc1 <- sum(diag(confusion)) / sum(confusion)
+tree_acc1
+```
+
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+
+# Logistic Regression
+
+```{r}
+# scale the numeric variables
+train <- transform(train, stars = scale(stars), price = scale(price))
+test <- transform(test, stars = scale(stars), price = scale(price))
+
+# fit a logistic model
+model2 <- glm(bought ~ ., data=train, family=binomial)
+summary(model2)
+
+# get the accuracy of the test data
+predictions <- predict(model2, newdata=test, type="response")
+confusion <- table(test$bought, predictions > 0.5)
+logistic_acc1 <- sum(diag(confusion)) / sum(confusion)
+logistic_acc1
+```
+
+\
+\
+\
+\
+\
+\
+\
+\
+
+# Baseline Model
+
+```{r}
+table(dataset$bought)
+baseline_acc1 <- length(which(dataset$bought == 1)) / dim(dataset)[1]
+baseline_acc1
+```
+
+\
+\
+\
+\
+\
+
+# Summary
+
+We see that both the tree model and logistic model agree that the isBestSeller variable has the greatest impact on the response. Generally-speaking, if a product is labeled as a best seller, the more units the product sells within the month and vice versa. Additionally, like in the model to predict if the product sold or not, price has a negative relationship with the response. The more expensive a product is, the less units it is likely to sell and vice versa. Similar to before, we find that stars has a positive relationship with the response.
+
+```{r echo=FALSE, results='asis'}
+library(knitr)
+table1 <- data.frame(c("Baseline", "Tree", "Logistic"),
+                     c(round(baseline_acc1, 4), round(tree_acc1, 4), 
+                       round(logistic_acc1, 4)))
+colnames(table1) <- c("Model", "Out-of-Sample Accuracy")
+kable(table1)
+```
+
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+\
+
+# Model Using Only IsBestSeller
+
+## Tree Model
+
+```{r}
+# cross validation to get the best tree model
+num_folds <- trainControl(method="cv", number=10)
+cp_grid <- data.frame("cp" = seq(0.0001, 0.05, 0.001))
+cross <- train(bought ~ . - stars - price, data=train, method="rpart", 
+               trControl=num_folds, tuneGrid=cp_grid)
+model3 <- rpart(bought ~ . - stars - price, data=train, 
+                method="class", cp=cross$bestTune$cp)
+prp(model3, varlen=0, faclen=0)
+
+# get the accuracy of the model
+predictions <- predict(model3, newdata=test, type="class")
+confusion <- table(test$bought, predictions)
+tree_acc2 <- sum(diag(confusion)) / sum(confusion)
+tree_acc2
+```
+
+## Logistic Regression
+
+```{r}
+# fit a logistic model and find its accuracy
+model4 <- glm(bought ~ . - stars - price, data=train, family=binomial)
+predictions <- predict(model4, newdata=test, type="response")
+confusion <- table(test$bought, predictions > 0.5)
+logistic_acc2 <- sum(diag(confusion)) / sum(confusion)
+logistic_acc2
+```
+
+\
+
+## Baseline Model
+
+```{r}
+table(dataset$bought)
+baseline_acc2 <- length(which(dataset$bought == 1)) / dim(dataset)[1]
+baseline_acc2
+```
+
+\
+
+# Summary
+
+```{r echo=FALSE, results='asis'}
+table2 <- data.frame(c("Baseline", "Tree", "Logistic"),
+                     c(round(baseline_acc1, 3), round(tree_acc1, 3), 
+                       round(logistic_acc1, 3)),
+                     c(round(baseline_acc2, 3), round(tree_acc2, 3), 
+                       round(logistic_acc2, 3)))
+colnames(table2) <- c("Model", "Accuracy with All Variables", "Accuracy with IsBestSeller")
+kable(table2)
+```

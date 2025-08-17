@@ -1,0 +1,4 @@
+We found the dataset on Kaggle. We decided not to upload it because it contains over 2 million observations so it is quite large.
+
+It can be found here: 
+https://www.kaggle.com/datasets/asaniczka/amazon-uk-products-dataset-2023
